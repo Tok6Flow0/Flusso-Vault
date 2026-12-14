@@ -4,6 +4,21 @@ import VaultCore
 import XCTest
 
 final class CatalogTests: XCTestCase {
+    func testDesktopDirectoryMatchesAllPublicFields() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Desktop/catalog.json")
+        let desktop = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSArray)
+        let rows = Provider.all.map { provider -> [String: Any] in
+            ["id": provider.id, "name": provider.name, "category": provider.category, "docs": provider.docs!.absoluteString,
+             "scopes": provider.scopes.map { scope -> [String: Any] in
+                 ["id": scope.id, "label": scope.label, "fields": scope.fields.map { field -> [String: Any] in
+                     ["id": field.id, "label": field.label, "optional": field.optional]
+                 }]
+             }]
+        }
+        XCTAssertTrue(desktop.isEqual(to: rows), "Update Desktop/catalog.json to match the Swift directory")
+    }
+
     func testDirectoryHasDistinctFormsSafeHelpLinksAndLocalIcons() throws {
         let fields = Set(["apiKey", "apiSecret", "passphrase", "keyVersion", "privateKey", "subaccount"])
         let marks = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

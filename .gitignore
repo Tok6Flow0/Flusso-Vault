@@ -3,3 +3,7 @@
 dist/
 .DS_Store
 *.xcuserstate
+
+.codex/
+**/bin/
+**/obj/

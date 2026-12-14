@@ -1,0 +1,73 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test Desktop.Tests -c Release
+      - run: dotnet publish Desktop/Vault.csproj -r ${{ matrix.rid }} --self-contained true -c Release -o "${{ runner.temp }}/published"
+
+      - name: Open Vault on a fresh Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Flusso\Vault'
+          if (Test-Path $data) { throw 'Expected a fresh Vault profile' }
+          $app = Start-Process "$env:RUNNER_TEMP/published/Vault.exe" -PassThru
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Vault exited before showing its window' }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq 'Vault by Flusso') { return }
+            }
+            throw 'Vault window did not appear'
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+
+      - name: Open Vault on an isolated Linux display
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool libx11-6 libice6 libsm6 libfontconfig1 fonts-dejavu-core
+          HOME=$(mktemp -d)
+          export HOME XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_HOME="$HOME/.config"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
+          xvfb-run -a bash -eu <<'BASH'
+          "$RUNNER_TEMP/published/Vault" &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          for ((i = 0; i < 60; i++)); do
+            sleep 0.5
+            kill -0 "$app"
+            if xdotool search --onlyvisible --name '^Vault by Flusso$'; then exit 0; fi
+          done
+          echo "Vault window did not appear" >&2
+          exit 1
+          BASH
