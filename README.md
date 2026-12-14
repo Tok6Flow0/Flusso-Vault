@@ -43,14 +43,16 @@ Amounts are in the displayed asset. Different account types can show the same un
 
 On Windows and Linux, place the app in its permanent folder and select **Settings → Enable links**. This lets your browser open Vault for a connection check. Use **Remove links** before moving or deleting the app.
 
-Choose **Link with Flusso**, sign in through your browser and approve renewable read access. In the same browser, open [Connections](https://flusso.stream/app/accounts/connections), select the provider and account type, then choose **Link with Vault**. Keep that tab open. Reviewing the trading account in Vault uses one Flow Credit if available. Local refreshes are free.
+Choose **Link with Flusso**, sign in through your browser and approve renewable read access. Look in the top right of the unlocked app for the linked name and email. A green check beside a saved connection means you have paired that entry with a Flusso trading account. Other entries stay on this device. A checkmark alone does not enable trading.
+
+In the same browser, open [Connections](https://flusso.stream/app/accounts/connections), choose a provider and account type, then check the key or balance in Vault. Keep that tab open. Vault only checks the connection you choose. Reviewing the trading account uses one Flow Credit if available. Local refreshes and displaying the linked identity are free.
 
 Return to the original tab within three minutes. A balance check sends a signed confirmation. Local balances stay on your device. Missing keys, timeouts and cancelled checks leave cloud access unchanged. The receipt cannot prove that two different keys belong to the same exchange account.
 
 ### Optional Kraken Spot signing
 
 1. Create a dedicated Kraken Spot key without an API one-time password. Enable **Allow limit orders and cancellations** in Vault and select exactly the permissions shown. Vault checks the permissions with Kraken. For balance-only use, enable only Query funds.
-2. Start a Kraken Spot check in Connections. Choose **Link for Kraken Spot trading** in Vault, confirm the account and finish the switch in your browser. Choose whether to keep a matching cloud Spot key. Removing it can interrupt other services. Review any open orders before switching.
+2. Start a Kraken Spot check in Connections. Choose **Link for Kraken Spot trading** in Vault, confirm the account and return to your browser. Choose **Use Vault connection** to review and confirm the switch. Choose whether to keep a matching cloud Spot key. Removing it can interrupt other services. Review any open orders before switching.
 3. Select **Start signing** on your device. You can now ask your AI to place a limit order or cancel an eligible order, subject to Flusso permissions and risk checks. Check the details and approve or decline each request in Vault. A signature sent does not confirm a fill. If a request times out, check Kraken before retrying.
 
 While signing is on, Flusso can request balances and order status from Kraken for execution. Flusso receives the public API identifier and the signature for each exact request. The private signing secret stays in Vault. Standalone Kraken Spot refreshes pause during signing. The Windows and Linux apps pause all local refreshes while signing or editing. An offline or locked device cannot sign. Open orders can still fill. There is no automatic switch to the saved cloud key if Vault is unavailable. Revoke the Vault signing connection in Connections to resume a retained cloud key.

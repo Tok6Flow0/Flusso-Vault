@@ -33,14 +33,32 @@ internal sealed partial class VaultWindow
                 Hint("Add a connection to keep its credentials on this device. Where supported, you can check your balance here.")));
         foreach (var id in Data.Entries.Keys.Order()) page.Children.Add(Details(Provider.Find(id)!));
         if (Data.Grant == null) page.Children.Add(Btn("Link with Flusso", Link));
-        else page.Children.Add(Hint("Linked to Flusso  ·  Start a check from Connections in your browser."));
+        else if (LinkStatus != LinkState.Linked) page.Children.Add(Hint("Check your Flusso account in Settings. Local connections are still available."));
+    }
+
+    internal static Control EntryBadge(Entry entry, LinkState state)
+    {
+        // The device grant alone says nothing about which saved keys have been paired.
+        if (entry.Account == null) state = LinkState.None;
+        var linked = state == LinkState.Linked;
+        return new Border
+        {
+            CornerRadius = new CornerRadius(12), Padding = new Thickness(9,4),
+            Background = linked ? Mint : Paper, VerticalAlignment = VerticalAlignment.Center,
+            Child = CheckedLabel(LinkLabel(state), linked)
+        };
     }
 
     private Control Details(Connection c)
     {
         var entry = Data.Entries[c.Id];
-        var info = Column(Row(Mark("Logo." + c.Venue.Id), Label(c.Venue.Name, 16, true)), Hint(c.Scope.Label));
-        if (!c.CanRead) info.Children.Add(Hint("Stored on this device  ·  No balance check available"));
+        var badge = EntryBadge(entry, LinkStatus);
+        DockPanel.SetDock(badge, Dock.Right);
+        var mark = Mark("Logo." + c.Venue.Id);
+        mark.Margin = new Thickness(0,0,8,0);
+        var heading = new DockPanel { Children = { badge, mark, Label(c.Venue.Name, 16, true) } };
+        var info = Column(heading, Hint(c.Scope.Label));
+        if (!c.CanRead) info.Children.Add(Hint("No balance check available"));
         if (readings.TryGetValue(c.Id, out var history))
         {
             if (history.Failed) info.Children.Add(Label("Refresh failed. Check your network and permissions.", color: Brushes.Maroon));
@@ -76,7 +94,12 @@ internal sealed partial class VaultWindow
         var menu = Row(Btn("View fields", () => ViewEntry(c)), Btn("Remove…", () => Remove(c)));
         if (c.CanRead) menu.Children.Insert(0, Btn("Test", () => Run(ct => Retest(c,ct), "Testing…", "Could not verify the connection.")));
         info.Children.Add(menu);
-        if (entry.Linked) info.Children.Add(Btn("Start signing…", () => ConfirmSigning(entry), true));
+        if (entry.Linked)
+        {
+            info.Children.Add(Hint("Signing is off. Finish the trading link in Flusso before starting."));
+            if (LinkStatus != LinkState.Expired && Data.Grant?.Rejected == false)
+                info.Children.Add(Btn("Start signing…", () => ConfirmSigning(entry), true));
+        }
         return Card(info);
     }
 

@@ -12,6 +12,10 @@ For Windows and Linux, see [balance requests](Desktop/Balances.cs), [browser sig
 
 ## Account permissions
 
+When you link or renew, Vault requests your Flusso name and email in the same token response. They are stored alongside the grant in Keychain or the encrypted vault file. Locking hides them and unlinking removes the local grant. Older vaults request these details when you unlock. Vault never sends a list of your saved keys to Flusso.
+
+A green check reflects the last successful authorization and a local account binding. It cannot show an external revocation instantly. Use **Check link** to renew the permission and update the displayed account. Missing or invalid display details never authorize an action. The browser requires a fresh, signed check for the selected account and key type before offering a trading switch.
+
 [Flusso.swift](Sources/VaultCore/Flusso.swift) and [Callback.swift](Sources/VaultCore/Callback.swift) implement [native OAuth](https://www.rfc-editor.org/rfc/rfc8252) with an external browser, random state, S256 PKCE and rotating refresh tokens. Only the short-lived sign-in callback listens on your device, on a random 127.0.0.1 port. It checks the host, path, issuer and state. The grant requests read and renewal permissions. The underlying read scope can access other Flusso account data even though this app only requests the trading account directory. A stolen grant is sensitive. Revoke it in Settings if you suspect exposure.
 
 [Check.swift](Sources/VaultCore/Check.swift) accepts a fixed app launch request for a venue and a trading account. Other apps can open or register a custom scheme. A link provides no authorization. Continue only for a check you just started. Vault verifies the requested account against the linked account directory and asks for approval before checking the venue. The website verifies the signature against the authorized connection's fingerprint and the original tab's short-lived challenge. This confirms a response from the linked app. It cannot attest to unmodified app code, trading eligibility or the identity behind an exchange key. No removal or other write is authorized by a receipt.

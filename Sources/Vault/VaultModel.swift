@@ -37,6 +37,8 @@ final class VaultModel {
     private(set) var revealed: (label: String, value: String)?
     private var authentication: LAContext?
     private var link: Link?
+    private var linkExpiry: Task<Void, Never>?
+    private var linkUnavailable = false
     private(set) var unlocked = false
     private(set) var saved = Set<Connection>()
     private(set) var snapshots = [Connection: [Snapshot]]()
@@ -61,8 +63,43 @@ final class VaultModel {
     }
 
     var linked: Bool { link != nil }
+    var profile: ConnectionProfile? { needsRelink ? nil : link?.grant.profile }
+    var needsRelink: Bool {
+        link?.grant.rejected == true || (link?.grant.connectionExpiresAt ?? .distantFuture) <= Date()
+    }
+    var currentLink: Bool {
+        !linkUnavailable && !needsRelink && (link?.grant.expiresAt ?? .distantPast) > Date()
+    }
     var busy: Bool { task != nil }
     func bound(_ venue: Connection) -> Bool { link?.bindings[venue.id] != nil }
+
+    // Badges show the last confirmed grant, never a claim that live trading is enabled.
+    private func setLink(_ next: Link?) {
+        linkExpiry?.cancel()
+        linkExpiry = nil
+        link = next
+        guard let grant = next?.grant else { return }
+        linkUnavailable = grant.needsRenewal()
+        let delay = grant.expiresAt.timeIntervalSinceNow
+        if delay > 0 {
+            linkExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                self?.linkUnavailable = true
+            }
+        }
+    }
+
+    private func recordDenial() {
+        guard unlocked, !Task.isCancelled, var updated = link, updated.grant.rejected != true else { return }
+        updated.grant.markRejected()
+        setLink(updated)
+        try? store.write(updated, to: .link, replacing: true)
+    }
+
+    func checkLink() {
+        guard unlocked, let link, !needsRelink, check == nil else { return }
+        start { _ = try await self.refreshed(link, force: true) }
+    }
 
     func stage(_ url: URL) {
         guard revealed == nil else { return }
@@ -154,7 +191,7 @@ final class VaultModel {
         timeout = nil
         unlocked = false
         editing = nil
-        link = nil
+        setLink(nil)
         snapshots.removeAll()
         saved.removeAll()
         cancelCheck()
@@ -172,6 +209,7 @@ final class VaultModel {
             }
             catch {
                 guard !Task.isCancelled else { return }
+                if case FlussoError.accessDenied = error { recordDenial() }
                 switch error {
                 case Exchange.Failure.credential:
                     problem = "Check the required fields and key format for this connection."
@@ -203,11 +241,17 @@ final class VaultModel {
             let linked = try self.store.read(Link.self, from: .link)
             let venues = try self.store.saved()
             self.tradingKey = try self.store.read(SavedKey.self, from: .exchange(.kraken))?.trading == true
-            self.link = linked
+            self.setLink(linked)
             self.saved = venues
             self.unlocked = true
             self.resetTimer()
             self.showSelection()
+            if let linked, !self.needsRelink, linked.grant.needsRenewal() {
+                // One best-effort renewal on unlock. Offline use never depends on Flusso.
+                do { _ = try await self.refreshed(linked) }
+                catch { if case FlussoError.accessDenied = error { self.recordDenial() } }
+                try Task.checkCancellation()
+            }
             self.updates = Task {
                 var first = true
                 while !Task.isCancelled {
@@ -228,8 +272,7 @@ final class VaultModel {
             try Task.checkCancellation()
             let link = Link(device: device, grant: grant)
             try self.store.write(link, to: .link)
-            self.link = link
-            self.status = "Linked to Flusso with read access."
+            self.setLink(link)
         }
     }
 
@@ -237,7 +280,7 @@ final class VaultModel {
         guard unlocked, !busy, !signing else { return }
         do {
             try store.remove(.link)
-            link = nil
+            setLink(nil)
             cancelCheck()
             status = "Link removed on this Mac. Revoke this device in Flusso Settings to end its access everywhere."
         } catch { problem = "Couldn’t remove the link. Check your keychain." }
@@ -339,7 +382,12 @@ final class VaultModel {
         guard request.current(), var link, link.bindings[request.venue.id].map({ $0 == request.account }) ?? true
         else { throw FlussoError.denied }
         link = try await refreshed(link)
-        let accounts = try await Flusso.accounts(link.grant)
+        let accounts: [VaultAccount]
+        do { accounts = try await Flusso.accounts(link.grant) }
+        catch {
+            if !Task.isCancelled { linkUnavailable = true }
+            throw error
+        }
         try Task.checkCancellation()
         guard let match = accounts.first(where: { $0.id == request.account }), request.current() else {
             throw FlussoError.denied
@@ -347,17 +395,19 @@ final class VaultModel {
         return match
     }
 
-    private func refreshed(_ original: Link) async throws -> Link {
-        var link = original
-        if link.grant.expiresAt.timeIntervalSinceNow < 60 {
-            let renewed = try await Flusso.renew(link.grant)
-            try Task.checkCancellation()
-            guard renewed.connectionID == link.grant.connectionID else { throw FlussoError.denied }
-            link.grant = renewed
-            try store.write(link, to: .link, replacing: true)
-            self.link = link
-        }
-        return link
+    private func refreshed(_ original: Link, force: Bool = false) async throws -> Link {
+        guard !needsRelink else { throw FlussoError.denied }
+        let refreshSoon = original.grant.expiresAt.timeIntervalSinceNow < 60
+            && (original.grant.connectionExpiresAt ?? .distantFuture).timeIntervalSinceNow > 60
+        guard force || refreshSoon || original.grant.needsRenewal() || linkUnavailable else { return original }
+        linkUnavailable = true
+        var updated = original
+        updated.grant = try await Flusso.renew(original.grant)
+        try Task.checkCancellation()
+        guard unlocked, link?.grant.connectionID == updated.grant.connectionID else { throw FlussoError.denied }
+        try store.write(updated, to: .link, replacing: true)
+        setLink(updated)
+        return updated
     }
 
     func review() {
@@ -389,8 +439,8 @@ final class VaultModel {
             // Account review is metered. Reuse only this pending review, bound
             // to the same grant and challenge. The browser checks revocation again.
             try Task.checkCancellation()
-            guard self.unlocked, self.check == check, self.account == account, var updated = self.link,
-                  updated.grant.expiresAt > Date() else {
+            guard self.unlocked, self.check == check, self.account == account, self.currentLink,
+                  var updated = self.link else {
                 throw FlussoError.denied
             }
             let url = try updated.device.receipt(for: check, account: account.id, venue: check.venue,
@@ -423,7 +473,7 @@ final class VaultModel {
     }
 
     func startSigning() {
-        guard unlocked, !busy, !signing, refreshing != .kraken, editing == nil, check == nil, let link,
+        guard unlocked, !busy, !signing, !needsRelink, refreshing != .kraken, editing == nil, check == nil, let link,
               let account = tradingAccount, link.bindings[Connection.kraken.id] == account else { return }
         status = "Checking Kraken permissions…"
         problem = nil
@@ -465,6 +515,8 @@ final class VaultModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                if case FlussoError.accessDenied = error { recordDenial() }
+                else if error is FlussoError { linkUnavailable = true }
                 stopSigning()
                 problem = "Signing stopped. Check Connections, Kraken permissions and any pending orders before retrying."
             }

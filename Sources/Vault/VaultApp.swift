@@ -30,12 +30,14 @@ struct VaultApp: App {
 private let ink = Color(red: 0.09, green: 0.075, blue: 0.063)
 let paper = Color(red: 0.984, green: 0.98, blue: 0.965)
 let accent = Color(red: 0.055, green: 0.435, blue: 0.4)
+private let linkedGreen = Color(red: 0.10, green: 0.45, blue: 0.24)
 
 private struct VaultHome: View {
     @Bindable var model: VaultModel
     @State private var removing: Connection?
     @State private var settings = false
     @State private var disconnect = false
+    @State private var showingAccount = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -48,6 +50,7 @@ private struct VaultHome: View {
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
                 if model.unlocked {
+                    if model.linked { accountBadge }
                     Button("Settings", systemImage: "gearshape") { settings = true }
                         .labelStyle(.iconOnly).help("Settings").disabled(model.order != nil || model.busy)
                         .keyboardShortcut(",", modifiers: .command)
@@ -72,7 +75,7 @@ private struct VaultHome: View {
                                         Button("Stop signing", action: model.stopSigning)
                                     } else {
                                         Button("Start signing", action: model.startSigning).buttonStyle(.borderedProminent)
-                                                .disabled(model.refreshing == .kraken)
+                                                .disabled(model.refreshing == .kraken || model.needsRelink)
                                     }
                                 }
                             }
@@ -97,19 +100,19 @@ private struct VaultHome: View {
                                     }
                                 }.frame(maxWidth: .infinity).padding(16).background(.white, in: RoundedRectangle(cornerRadius: 14))
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(model.linked ? "Flusso linked" : "Link your Flusso account").font(.headline)
-                                        Text(model.linked ? "Start a check in Connections." : "Optional. Sign in through your browser.")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
                                     if model.linked {
+                                        Link("Open Connections ↗", destination: URL(string: "https://flusso.stream/app/accounts/connections")!)
+                                        Spacer()
                                         Button("Unlink") { disconnect = true }
                                     } else {
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            Text("Link your Flusso account").font(.headline)
+                                            Text("Optional. Sign in through your browser.").foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
                                         Button("Link with Flusso", action: model.connect).buttonStyle(.borderedProminent)
                                     }
                                 }
-                                Link("Open Connections ↗", destination: URL(string: "https://flusso.stream/app/accounts/connections")!)
                             }.disabled(model.signing)
                         }.frame(maxWidth: .infinity, alignment: .leading).disabled(model.busy)
                     }
@@ -134,8 +137,8 @@ private struct VaultHome: View {
         .controlSize(.large).padding(26)
         .frame(minWidth: 480, minHeight: 480)
         .background(paper).foregroundStyle(ink).tint(accent).preferredColorScheme(.light)
-        .onChange(of: model.unlocked) { if !model.unlocked { settings = false; removing = nil; disconnect = false } }
-        .onChange(of: model.order) { if model.order != nil { settings = false } }
+        .onChange(of: model.unlocked) { if !model.unlocked { settings = false; showingAccount = false; removing = nil; disconnect = false } }
+        .onChange(of: model.order) { if model.order != nil { settings = false; showingAccount = false } }
         .sheet(isPresented: Binding(get: { model.revealed != nil }, set: { if !$0 { model.hideValue() } })) {
             if let field = model.revealed {
                 VStack(alignment: .leading, spacing: 14) {
@@ -173,10 +176,53 @@ private struct VaultHome: View {
         }
     }
 
+    private var linkStatus: String {
+        model.currentLink ? "Linked" : model.needsRelink ? "Relink needed" : "Check link"
+    }
+
+    private var accountBadge: some View {
+        let profile = model.profile
+        let color = model.currentLink ? linkedGreen : Color.secondary
+        let symbol = model.currentLink ? "checkmark.circle.fill" : "questionmark.circle"
+        return Button { showingAccount = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(color)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.currentLink ? profile?.fullName ?? "Flusso account" : linkStatus)
+                        .font(.callout.weight(.semibold))
+                    Text(profile?.email ?? (model.currentLink ? "Linked to Flusso" : "Flusso account"))
+                        .font(.caption).foregroundStyle(.secondary).truncationMode(.middle)
+                }.lineLimit(1).privacySensitive()
+            }.padding(.vertical, 5).padding(.horizontal, 9)
+                .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain).disabled(model.order != nil)
+        .frame(maxWidth: 200, alignment: .trailing)
+        .accessibilityLabel("Flusso account, " + linkStatus)
+        .popover(isPresented: $showingAccount, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 7) {
+                Label(linkStatus, systemImage: symbol).font(.headline).foregroundStyle(color)
+                if let name = profile?.fullName { Text(name).bold() }
+                if let email = profile?.email { Text(email) }
+                if model.needsRelink {
+                    Text("Unlink and sign in again to renew access.")
+                } else {
+                    Text(model.currentLink ? "Green checks mark connections paired with Flusso. Approve trades separately."
+                         : "Couldn’t verify this link. Local connections are still available.")
+                        .foregroundStyle(.secondary)
+                    Button("Check link") { showingAccount = false; model.checkLink() }
+                        .disabled(model.busy || model.signing || model.check != nil)
+                }
+            }.fixedSize(horizontal: false, vertical: true).privacySensitive().padding(16).frame(width: 276)
+        }
+    }
+
     @ViewBuilder private func request(_ check: Check) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Check \(check.venue.title) · \(check.venue.label) with Vault").font(.headline)
-            if let account = model.account {
+            if model.needsRelink {
+                Text("Unlink and sign in again to check this connection.")
+            } else if let account = model.account {
                 Text(account.name).bold()
                 Text(account.id.uuidString).font(.system(size: 11, design: .monospaced))
                 Text("Only continue if you started this check for this account. Your browser gets a signed confirmation. Your balances stay here.")
@@ -241,7 +287,15 @@ private struct VaultHome: View {
             ProviderMark(provider: venue.provider)
             VStack(alignment: .leading, spacing: 2) {
                 Text(venue.title).font(.headline)
-                Text(venue.label + (model.bound(venue) ? " · Linked" : "")).font(.callout).foregroundStyle(.secondary)
+                Text(venue.label).font(.callout).foregroundStyle(.secondary)
+                if model.bound(venue) {
+                    Label(linkStatus, systemImage: model.currentLink ? "checkmark.circle.fill" : "link")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(model.currentLink ? linkedGreen : Color.secondary)
+                        .help("Paired with a Flusso trading account. Signing requires separate approval.")
+                } else {
+                    Label("On device", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if model.refreshing == venue { ProgressView().controlSize(.small) }

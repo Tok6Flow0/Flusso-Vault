@@ -9,7 +9,43 @@ public struct Grant: Codable, Sendable, CustomStringConvertible, CustomReflectab
     public let expiresAt: Date
     fileprivate let clientID, access, refresh: String
 
+    public private(set) var profile: ConnectionProfile?
+    public private(set) var rejected: Bool?
+    // Older Keychain grants have no marker. A missing label must not cause repeated renewals.
+    fileprivate let profileRequested: Bool?
+
+    public func needsRenewal(at date: Date = Date()) -> Bool {
+        rejected != true && (connectionExpiresAt ?? .distantFuture) > date && (profileRequested != true || expiresAt <= date)
+    }
+
+    public mutating func markRejected() {
+        rejected = true
+        profile = nil
+    }
+
     public var description: String { "Grant(locked)" }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
+/// Optional display details only. Account authorization always uses the signed grant and directory.
+public struct ConnectionProfile: Codable, Sendable, CustomStringConvertible, CustomReflectable {
+    public let fullName: String?
+    public let email: String
+
+    fileprivate init?(_ value: Any?) {
+        guard let fields = value as? [String: Any],
+              let address = fields["email"] as? String, address.utf8.count <= 254,
+              address.split(separator: "@", omittingEmptySubsequences: false).count == 2,
+              !address.hasPrefix("@"), !address.hasSuffix("@"),
+              address.rangeOfCharacter(from: .controlCharacters.union(.whitespacesAndNewlines)) == nil else { return nil }
+        email = address
+        if let raw = fields["fullName"], !(raw is NSNull) {
+            guard let name = raw as? String, name.utf16.count <= 120, name.isEmpty || Flusso.validName(name) else { return nil }
+            fullName = name.isEmpty ? nil : name
+        } else { fullName = nil }
+    }
+
+    public var description: String { "ConnectionProfile(locked)" }
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
@@ -20,7 +56,7 @@ public struct VaultAccount: Sendable, Identifiable, Hashable, Decodable {
     enum CodingKeys: String, CodingKey { case id, name = "displayName" }
 }
 
-public enum FlussoError: Error { case unavailable, denied, invalidResponse, timedOut }
+public enum FlussoError: Error { case unavailable, denied, accessDenied, invalidResponse, timedOut }
 
 /// Native OAuth and authenticated requests to Flusso's MCP endpoint.
 public enum Flusso {
@@ -65,7 +101,7 @@ public enum Flusso {
     }
 
     public static func renew(_ grant: Grant) async throws -> Grant {
-        guard !expired(grant.connectionExpiresAt), validOpaque(grant.refresh) else { throw FlussoError.denied }
+        guard grant.rejected != true, !expired(grant.connectionExpiresAt), validOpaque(grant.refresh) else { throw FlussoError.denied }
         return try await token(client: grant.clientID, parameters: [
             "grant_type": "refresh_token", "refresh_token": grant.refresh
         ], previous: grant)
@@ -78,7 +114,7 @@ public enum Flusso {
     }
 
     static func rpc(_ grant: Grant, body: Data, timeout: TimeInterval = 15) async throws -> (Data, String) {
-        guard !expired(grant.connectionExpiresAt), !expired(grant.expiresAt), validOpaque(grant.access) else {
+        guard grant.rejected != true, !expired(grant.connectionExpiresAt), !expired(grant.expiresAt), validOpaque(grant.access) else {
             throw FlussoError.denied
         }
         return try await post(.directory, body: body, access: grant.access, timeout: timeout)
@@ -109,6 +145,7 @@ public enum Flusso {
         var fields = parameters
         fields["client_id"] = client
         fields["resource"] = resource
+        fields["include_connection_profile"] = "true"
         let (data, _) = try await post(.token, body: Data(form(fields).utf8))
         return try parseToken(data, client: client, previous: previous)
     }
@@ -141,7 +178,8 @@ public enum Flusso {
         }
         let expiry = Date().addingTimeInterval(Double(value.expires_in))
         return Grant(connectionID: value.connection_id, connectionExpiresAt: end, expiresAt: min(end ?? expiry, expiry),
-                     clientID: client, access: value.access_token, refresh: value.refresh_token)
+                     clientID: client, access: value.access_token, refresh: value.refresh_token,
+                     profile: ConnectionProfile(fields["connection_profile"]), profileRequested: true)
     }
 
     static func accountRequest(id: String) throws -> Data {
@@ -196,7 +234,7 @@ public enum Flusso {
 
     private static func expired(_ date: Date?) -> Bool { date.map { $0 <= Date() } ?? false }
 
-    private static func validName(_ name: String) -> Bool {
+    fileprivate static func validName(_ name: String) -> Bool {
         (1...120).contains(name.count) && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
             && name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
     }
@@ -228,7 +266,7 @@ public enum Flusso {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse, http.url == request.url else { throw FlussoError.unavailable }
             if [401, 403].contains(http.statusCode) || (endpoint == .token && http.statusCode == 400) {
-                throw FlussoError.denied
+                throw FlussoError.accessDenied
             }
             guard http.statusCode == (endpoint == .registration ? 201 : 200),
                   let type = http.mimeType, type == "application/json" || (type == "text/event-stream" && endpoint == .directory)

@@ -121,6 +121,76 @@ final class FlussoTests: XCTestCase {
         XCTAssertThrowsError(try Flusso.parseToken(missing, client: "client"))
     }
 
+    private func profiledGrant(_ profile: Any?, replacing previous: Grant? = nil) throws -> Grant {
+        var token: [String: Any] = [
+            "access_token": "fixture-access", "refresh_token": UUID().uuidString, "token_type": "Bearer",
+            "scope": "mcp:read offline_access", "expires_in": 3600,
+            "connection_id": (previous?.connectionID ?? UUID()).uuidString,
+            "connection_expires_at": "2099-02-01T13:45:01Z"
+        ]
+        token["connection_profile"] = profile
+        return try Flusso.parseToken(JSONSerialization.data(withJSONObject: token), client: "client", previous: previous)
+    }
+
+    func testProfileIsPrivateAndUpdatedOnlyByTheRenewedGrant() throws {
+        let original = try profiledGrant(["fullName": "Taylor Example", "email": "taylor@example.invalid"])
+        let encoded = try JSONEncoder().encode(original)
+        let stored = try JSONDecoder().decode(Grant.self, from: encoded)
+        let profile = try XCTUnwrap(stored.profile)
+        XCTAssertEqual(profile.fullName, "Taylor Example")
+        XCTAssertEqual(profile.email, "taylor@example.invalid")
+        XCTAssertFalse(String(reflecting: stored).contains(profile.email))
+        XCTAssertFalse(String(reflecting: profile).contains("Taylor"))
+        XCTAssertFalse(String(describing: profile).contains(profile.email))
+        let next = try profiledGrant(["email": "new@example.invalid"], replacing: stored)
+        XCTAssertEqual(next.profile?.email, "new@example.invalid")
+        XCTAssertNil(next.profile?.fullName)
+        let noName = try profiledGrant(["fullName": "", "email": profile.email], replacing: next)
+        XCTAssertEqual(noName.profile?.email, profile.email)
+        XCTAssertNil(noName.profile?.fullName)
+        XCTAssertNil(try profiledGrant(nil, replacing: noName).profile)
+    }
+
+    func testInvalidOptionalDetailsDoNotBreakRotationOrRetainOldLabels() throws {
+        let email = "fixture@example.invalid"
+        let grant = try profiledGrant(["fullName": "Taylor Example", "email": email])
+        let invalid: [Any] = [
+            NSNull(), "invalid", ["fullName": "Missing email"], ["email": "@host"], ["email": "user@"],
+            ["email": "a@@b"], ["email": "a@b c"], ["email": "a@b\n"], ["email": "a@b\u{202e}"],
+            ["email": String(repeating: "a", count: 253) + "@b"],
+            ["email": email, "fullName": "A\u{202e}B"], ["email": email, "fullName": "A\nB"],
+            ["email": email, "fullName": String(repeating: "a", count: 121)], ["email": email, "fullName": 1]
+        ]
+        for value in invalid {
+            let next = try profiledGrant(value, replacing: grant)
+            XCTAssertEqual(next.connectionID, grant.connectionID)
+            XCTAssertNil(next.profile)
+            XCTAssertFalse(next.needsRenewal())
+        }
+    }
+
+    func testDeniedGrantCannotRestoreItsOldLabelOrRenewOnUnlock() throws {
+        var grant = try profiledGrant(["email": "fixture@example.invalid"])
+        XCTAssertNotNil(grant.profile)
+        grant.markRejected()
+        let stored = try JSONDecoder().decode(Grant.self, from: JSONEncoder().encode(grant))
+        XCTAssertNil(stored.profile)
+        XCTAssertEqual(stored.rejected, true)
+        XCTAssertFalse(stored.needsRenewal(at: stored.expiresAt))
+    }
+
+    func testLegacyGrantMigratesOnceAndExpiredConnectionsDoNotRenew() throws {
+        let grant = try profiledGrant(nil)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
+        old.removeValue(forKey: "profileRequested")
+        let legacy = try JSONDecoder().decode(Grant.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertTrue(legacy.needsRenewal())
+        let renewed = try profiledGrant(nil, replacing: legacy)
+        XCTAssertFalse(renewed.needsRenewal())
+        XCTAssertTrue(renewed.needsRenewal(at: renewed.expiresAt))
+        XCTAssertFalse(renewed.needsRenewal(at: try XCTUnwrap(renewed.connectionExpiresAt)))
+    }
+
     func testOnlyVerifiedOwnedAccountsAreReturned() throws {
         let request = try Flusso.accountRequest(id: "request")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])

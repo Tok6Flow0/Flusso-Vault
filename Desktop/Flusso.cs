@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -9,9 +10,18 @@ using System.Text.Json.Nodes;
 
 namespace Vault;
 
-internal sealed record Grant(Guid ConnectionId, DateTimeOffset? ConnectionExpiresAt, DateTimeOffset ExpiresAt,
-    string ClientId, string AccessToken, string RefreshToken)
+internal sealed record ConnectionProfile(string FullName, string Email)
 {
+    public override string ToString() => "Private profile";
+}
+
+internal sealed record Grant(Guid ConnectionId, DateTimeOffset? ConnectionExpiresAt, DateTimeOffset ExpiresAt,
+    string ClientId, string AccessToken, string RefreshToken, ConnectionProfile? Profile = null,
+    bool ProfileRequested = false, bool Rejected = false)
+{
+    // Older vault files have no profile. Upgrade once on unlock, then use normal token rotation.
+    public bool NeedsRefresh(DateTimeOffset now) => !Rejected && !(ConnectionExpiresAt <= now)
+        && (!ProfileRequested || ExpiresAt <= now);
     public override string ToString() => "Grant (locked)";
 }
 
@@ -19,6 +29,7 @@ internal sealed record VaultAccount(Guid Id, string Name);
 
 internal static class Flusso
 {
+    internal sealed class AccessDenied : UnauthorizedAccessException;
     private const string Origin = "https://flusso.stream";
     private const string Resource = Origin + "/mcp";
     private const string Scope = "mcp:read offline_access";
@@ -179,6 +190,7 @@ internal static class Flusso
         if (!Opaque(client, 160)) throw new InvalidDataException();
         fields["client_id"] = client;
         fields["resource"] = Resource;
+        fields["include_connection_profile"] = "true";
         var result = await PostAsync("/oauth/token", Encoding.UTF8.GetBytes(Form(fields)), null, ct);
         return ParseGrant(Json(result.Bytes), client, previous);
     }
@@ -198,7 +210,27 @@ internal static class Flusso
             || previous != null && (previous.ConnectionId != id || previous.ClientId != client
                 || previous.ConnectionExpiresAt != end || previous.RefreshToken == refresh)) throw new InvalidDataException();
         var expires = now.AddSeconds(lifetime);
-        return new(id, end, end < expires ? end.Value : expires, client, access, refresh);
+        return new(id, end, end < expires ? end.Value : expires, client, access, refresh,
+            ParseProfile(root), ProfileRequested: true);
+    }
+
+    private static bool SafeLabel(string text) => text == text.Trim() && !text.EnumerateRunes().Any(c =>
+        Rune.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or
+            UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
+
+    // Display metadata is optional. Never lose a valid rotated grant to an invalid label.
+    private static ConnectionProfile? ParseProfile(JsonElement root)
+    {
+        try
+        {
+            if (!root.TryGetProperty("connection_profile", out var profile) || profile.ValueKind != JsonValueKind.Object
+                || !profile.TryGetProperty("email", out var email) || email.GetString() is not { Length: > 2 and <= 254 } address
+                || !SafeLabel(address) || address.Any(char.IsWhiteSpace) || address.StartsWith('@') || address.EndsWith('@')
+                || address.Count(c => c == '@') != 1) return null;
+            var name = profile.TryGetProperty("fullName", out var value) ? value.GetString() ?? "" : "";
+            return name.Length <= 120 && SafeLabel(name) ? new(name, address) : null;
+        }
+        catch (InvalidOperationException) { return null; }
     }
 
     internal static async Task<VaultAccount[]> AccountsAsync(Grant grant, CancellationToken ct)
@@ -235,9 +267,7 @@ internal static class Flusso
         {
             var id = row.GetProperty("id").GetGuid();
             var name = Text(row, "displayName");
-            if (id == Guid.Empty || !seen.Add(id) || name.Length is 0 or > 120 || name.Trim() != name
-                || name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
-                    or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator))
+            if (id == Guid.Empty || !seen.Add(id) || name.Length is 0 or > 120 || !SafeLabel(name))
                 throw new InvalidDataException();
             return new VaultAccount(id, name);
         }).ToArray();
@@ -295,7 +325,7 @@ internal static class Flusso
         }
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            || path == "/oauth/token" && response.StatusCode == HttpStatusCode.BadRequest) throw new UnauthorizedAccessException();
+            || path == "/oauth/token" && response.StatusCode == HttpStatusCode.BadRequest) throw new AccessDenied();
         var type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
         var limit = channel ? 10_240 : access == null ? 65_536 : 1_048_576;
         if ((int)response.StatusCode != (path == "/oauth/register" ? 201 : 200)

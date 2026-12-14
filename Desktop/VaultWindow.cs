@@ -12,8 +12,11 @@ namespace Vault;
 internal sealed partial class VaultWindow : Window
 {
     private static readonly IBrush Ink = Brush.Parse("#211E19"), Muted = Brush.Parse("#64615B"),
-        Teal = Brush.Parse("#0E6F66"), Line = Brush.Parse("#E5E1DA"), Paper = Brush.Parse("#FBFAF6");
+        Teal = Brush.Parse("#0E6F66"), Line = Brush.Parse("#E5E1DA"), Paper = Brush.Parse("#FBFAF6"),
+        Green = Brush.Parse("#21663C"), Mint = Brush.Parse("#E6F4E9");
     private readonly StackPanel page = Column(), actions = Row();
+    private readonly ContentControl identity = new() { Margin = new Thickness(8,0), HorizontalContentAlignment = HorizontalAlignment.Right,
+        VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ScrollViewer scroll = new();
     private readonly TextBlock notice = Label("");
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -28,9 +31,11 @@ internal sealed partial class VaultWindow : Window
     private readonly Dictionary<string, Bitmap> icons = new();
 
     private readonly string file;
-    internal VaultWindow(string? path = null)
+    private readonly Func<Grant, CancellationToken, Task<Grant>> renew;
+    internal VaultWindow(string? path = null, Func<Grant, CancellationToken, Task<Grant>>? renew = null)
     {
         file = path ?? LocalStore.DefaultPath;
+        this.renew = renew ?? Flusso.RenewAsync;
         Title = "Vault by Flusso";
         Width = 520;
         Height = 660;
@@ -44,8 +49,11 @@ internal sealed partial class VaultWindow : Window
         var header = new DockPanel { Margin = new Thickness(0,0,0,18) };
         DockPanel.SetDock(actions, Dock.Right);
         header.Children.Add(actions);
-        header.Children.Add(Row(Mark("Vault.Vault.png", 38),
-            Column(Label("Vault", 22, true), Label("by Flusso", 12, color: Muted), spacing: 0)));
+        var brand = Row(Mark("Vault.Vault.png", 38),
+            Column(Label("Vault", 22, true), Label("by Flusso", 12, color: Muted), spacing: 0));
+        DockPanel.SetDock(brand, Dock.Left);
+        header.Children.Add(brand);
+        header.Children.Add(identity);
         notice.IsVisible = false;
         notice.Margin = new Thickness(0,0,0,12);
         var top = Column(header, notice, spacing: 0);
@@ -147,10 +155,78 @@ internal sealed partial class VaultWindow : Window
         notice.Text = text;
         notice.IsVisible = text.Length > 0;
     }
+
+    internal enum LinkState { None, Linked, Check, Expired }
+    private LinkState shownState;
+    private bool linkIssue;
+    private LinkState LinkStatus => store?.Data.Grant is not { } grant ? LinkState.None
+        : grant.ConnectionExpiresAt <= DateTimeOffset.UtcNow ? LinkState.Expired
+        : linkIssue || grant.Rejected || grant.ExpiresAt <= DateTimeOffset.UtcNow ? LinkState.Check : LinkState.Linked;
+
+    private static string LinkLabel(LinkState state) => state switch
+    {
+        LinkState.Linked => "Linked", LinkState.Expired => "Link expired",
+        LinkState.Check => "Check link", _ => "On device"
+    };
+
+    private static TextBlock SingleLine(string text, bool bold, IBrush color) => new()
+    {
+        Text = text, FontSize = bold ? 13 : 12, Foreground = color,
+        FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal,
+        TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Right
+    };
+
+    private static Control CheckedLabel(string text, bool linked)
+    {
+        var line = new DockPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        if (linked) line.Children.Add(new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse("M1 6 L5 10 L12 2"), Stroke = Green, StrokeThickness = 2,
+            Width = 13, Height = 12, Margin = new Thickness(0,0,5,0), VerticalAlignment = VerticalAlignment.Center
+        });
+        line.Children.Add(SingleLine(text, true, linked ? Green : Muted));
+        return line;
+    }
+
+    private void ShowIdentity()
+    {
+        shownState = LinkStatus;
+        if (store?.Data.Grant is not { } grant) { identity.Content = null; return; }
+        var profile = grant.Profile;
+        var current = shownState == LinkState.Linked;
+        var title = current && profile?.FullName.Length > 0 ? profile.FullName : LinkLabel(shownState);
+        identity.Content = Column(CheckedLabel(title, current), SingleLine(profile?.Email ?? "Flusso", false, Muted), spacing: 1);
+    }
+
+    private Control AccountSettings()
+    {
+        var title = Label("Flusso account", 15, true);
+        if (Data.Grant is not { } grant) return Card(title, Btn("Link with Flusso", Link));
+        var details = Column(title);
+        if (grant.Profile is { } profile)
+        {
+            if (profile.FullName.Length > 0) details.Children.Add(Label(profile.FullName));
+            details.Children.Add(Hint(profile.Email));
+        }
+        else details.Children.Add(Hint("Account details unavailable."));
+        if (grant.Rejected) details.Children.Add(Hint("Flusso declined access. Check the link or unlink this device and sign in again."));
+        var buttons = Row(Btn("Unlink this device…", Unlink));
+        if (LinkStatus == LinkState.Expired) details.Children.Add(Hint("Unlink this device and sign in again to renew access."));
+        else buttons.Children.Insert(0, Btn("Check link", () => Run(async ct =>
+        {
+            await CurrentGrant(ct, force: true);
+            Settings();
+            Message("Flusso confirmed your account.");
+        }, "Checking your account…", "Could not check the link. Your local entries are still available.")));
+        details.Children.Add(buttons);
+        return Card(details);
+    }
+
     private void ShowPage(params Control[] controls)
     {
         HideValue();
         Message("");
+        ShowIdentity();
         home = false;
         page.Children.Clear();
         page.Children.AddRange(controls);
@@ -177,6 +253,12 @@ internal sealed partial class VaultWindow : Window
         Message(progress);
         try { await operation(ct); }
         catch (Exception) when (ct.IsCancellationRequested) { }
+        catch (Flusso.AccessDenied) when (store?.Data.Grant != null)
+        {
+            MarkDenied();
+            Home();
+            Message("Flusso access could not be verified. Check the link in Settings.", true);
+        }
         catch { Message(failure, true); }
         finally { if (!ct.IsCancellationRequested) SetBusy(false); }
     }
@@ -205,8 +287,11 @@ internal sealed partial class VaultWindow : Window
                 store = opened;
                 started = Environment.TickCount64;
                 lastTick = DateTimeOffset.UtcNow;
+                var accountCheck = RestoreLink(ct);
                 Home();
-                await Refresh(ct);
+                await Task.WhenAll(accountCheck, Refresh(ct));
+                ct.ThrowIfCancellationRequested();
+                if (shownState != LinkStatus) Home();
             }, "Opening your vault…", create ? "Could not create Vault. Check the app data folder." : "Check your passphrase and vault file.");
         }, true);
         submit.IsDefault = true;
@@ -226,6 +311,7 @@ internal sealed partial class VaultWindow : Window
         signer = null;
         store?.Dispose();
         store = null;
+        linkIssue = false;
         pending = null;
         readings.Clear();
         SetBusy(false);
@@ -244,6 +330,11 @@ internal sealed partial class VaultWindow : Window
             return;
         }
         if (revealed != null && tick >= hideAt) HideValue();
+        if (shownState != LinkStatus)
+        {
+            if (home && !busy) Home();
+            else if (!home) ShowIdentity();
+        }
         if (!busy && home && Data.AutoRefresh && tick >= nextRead)
             Run(Refresh, "Refreshing…", "Could not refresh balances.");
     }
@@ -275,6 +366,6 @@ internal sealed partial class VaultWindow : Window
                 }, "", "Could not save your settings."), true)),
             Card(Label("Browser links", 15, true), Hint("Let Flusso open this installation for a connection check. Choose its permanent location first."),
                 Row(Btn("Enable links", () => Register(true)), Btn("Remove links", () => Register(false)))),
-            Card(Label("Flusso account", 15, true), Data.Grant == null ? Btn("Link with Flusso", Link) : Btn("Unlink this device…", Unlink)));
+            AccountSettings());
     }
 }

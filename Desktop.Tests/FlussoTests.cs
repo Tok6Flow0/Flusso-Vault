@@ -92,6 +92,41 @@ public sealed class FlussoTests
     }
 
     [Fact]
+    public void ProfileIsOptionalDisplayDataAndNeverBlocksRotation()
+    {
+        Grant Rotate(object? profile) => Flusso.ParseGrant(JsonSerializer.SerializeToElement(new
+        {
+            access_token = "next", refresh_token = "replacement", token_type = "bearer", scope = "mcp:read offline_access",
+            expires_in = 300, connection_id = grant.ConnectionId, connection_expires_at = (DateTimeOffset?)null,
+            connection_profile = profile
+        }), "client", grant);
+
+        const string email = "avery@example.test";
+        var refreshed = Rotate(new { fullName = "Avery Lane", email });
+        Assert.Equal(new ConnectionProfile("Avery Lane", email), refreshed.Profile);
+        Assert.DoesNotContain(email, refreshed.ToString());
+        Assert.DoesNotContain("Avery", refreshed.Profile!.ToString());
+        Assert.Equal(new ConnectionProfile("", email), Rotate(new { fullName = "", email }).Profile);
+        Assert.Equal(new ConnectionProfile("", email), Rotate(new { email }).Profile);
+        foreach (var invalid in new object?[] { null, 7, new { fullName = "Avery" }, new { fullName = "A\nB", email },
+            new { fullName = "A\u202eB", email }, new { fullName = new string('x', 121), email },
+            new { fullName = 4, email }, new { email = "a b@example.test" }, new { email = "a@b@c" },
+            new { email = "@invalid" }, new { email = "a@b\u200bc" }, new { email = new string('x', 253) + "@a" } })
+        {
+            var next = Rotate(invalid);
+            Assert.Null(next.Profile);
+            Assert.Equal("replacement", next.RefreshToken);
+            Assert.False(next.NeedsRefresh(DateTimeOffset.UtcNow));
+        }
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(grant.NeedsRefresh(now));
+        Assert.False(refreshed.NeedsRefresh(now));
+        Assert.True(refreshed.NeedsRefresh(refreshed.ExpiresAt));
+        Assert.False((grant with { Rejected = true }).NeedsRefresh(now));
+        Assert.False((grant with { ConnectionExpiresAt = now }).NeedsRefresh(now));
+    }
+
+    [Fact]
     public void OnlyTheMatchedAccountDirectoryIsAccepted()
     {
         byte[] Body(params string[] names) => JsonSerializer.SerializeToUtf8Bytes(new

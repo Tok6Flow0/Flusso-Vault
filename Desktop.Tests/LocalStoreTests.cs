@@ -16,7 +16,7 @@ public sealed class LocalStoreTests : IDisposable
     private static VaultData Fixture()
     {
         var grant = new Grant(Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow.AddMinutes(15),
-            RandomText(), RandomText(), RandomText());
+            RandomText(), RandomText(), RandomText(), new("Avery Lane", "avery@example.test"), ProfileRequested: true);
         var entry = new Entry(new()
         {
             ["apiKey"] = RandomText(), ["apiSecret"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))
@@ -60,7 +60,8 @@ public sealed class LocalStoreTests : IDisposable
                 Assert.Equal(-1, raw.AsSpan().IndexOf(device));
                 foreach (var text in entry.Fields.Values.Concat(new[] { passphrase, expected.Grant!.ClientId,
                     expected.Grant.AccessToken, expected.Grant.RefreshToken, Convert.ToBase64String(device),
-                    expected.Grant.ConnectionId.ToString(), entry.Account.ToString()!, "kraken~spot", "LockMinutes" }))
+                    expected.Grant.ConnectionId.ToString(), expected.Grant.Profile!.FullName, expected.Grant.Profile.Email,
+                    entry.Account.ToString()!, "kraken~spot", "LockMinutes" }))
                     Assert.Equal(-1, raw.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text)));
             }
             if (!OperatingSystem.IsWindows())

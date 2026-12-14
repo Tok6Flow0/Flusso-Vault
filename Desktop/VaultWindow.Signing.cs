@@ -25,10 +25,11 @@ internal sealed partial class VaultWindow
             var grant = await Flusso.ConnectAsync(key, ct);
             ct.ThrowIfCancellationRequested();
             store!.Save(Data with { DeviceKey = key, Grant = grant });
+            linkIssue = false;
         }
         catch { CryptographicOperations.ZeroMemory(key); throw; }
         Home();
-        Message("Linked. Enable browser links in Settings, then open Connections in Flusso.");
+        Message("Enable browser links in Settings, then open Connections in Flusso.");
     }, "Finish signing in through your browser. Lock to cancel.", "Could not link this device. Check your browser and try again.");
 
     private void Unlink()
@@ -40,6 +41,7 @@ internal sealed partial class VaultWindow
                 var key = Data.DeviceKey!;
                 var entries = Data.Entries.ToDictionary(x => x.Key, x => x.Value with { Linked = false, Account = null });
                 store!.Save(Data with { Grant = null, DeviceKey = null, Entries = entries });
+                linkIssue = false;
                 CryptographicOperations.ZeroMemory(key);
                 pending = null;
                 Home();
@@ -47,16 +49,37 @@ internal sealed partial class VaultWindow
             }, "", "Could not save your change.")))));
     }
 
-    private async Task<Grant> CurrentGrant(CancellationToken ct)
+    private void MarkDenied()
+    {
+        linkIssue = true;
+        if (store?.Data.Grant is not { Rejected: false } grant) return;
+        // Keep the local keys and account bindings until the owner explicitly unlinks.
+        try { store.Save(Data with { Grant = grant with { Rejected = true, Profile = null } }); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async Task RestoreLink(CancellationToken ct)
+    {
+        if (Data.Grant?.NeedsRefresh(DateTimeOffset.UtcNow) != true) return;
+        try { await CurrentGrant(ct, force: true); }
+        catch (Exception) when (ct.IsCancellationRequested) { }
+        catch (Flusso.AccessDenied) { MarkDenied(); }
+        catch { linkIssue = true; } // A connection outage must not block local use.
+    }
+
+    private async Task<Grant> CurrentGrant(CancellationToken ct, bool force = false)
     {
         ct.ThrowIfCancellationRequested();
         var grant = Data.Grant!;
         var now = DateTimeOffset.UtcNow;
-        if (grant.ConnectionExpiresAt <= now) throw new UnauthorizedAccessException();
-        if (grant.ExpiresAt > now.AddMinutes(1)) return grant;
-        var renewed = await Flusso.RenewAsync(grant, ct);
+        if (grant.ConnectionExpiresAt <= now || grant.Rejected && !force) throw new UnauthorizedAccessException();
+        if (!force && !linkIssue && grant.ExpiresAt > now.AddMinutes(1)) return grant;
+        linkIssue = true;
+        var renewed = await renew(grant, ct);
         ct.ThrowIfCancellationRequested();
         store!.Save(Data with { Grant = renewed });
+        linkIssue = false;
+        if (!home) ShowIdentity();
         return renewed;
     }
 
@@ -69,6 +92,8 @@ internal sealed partial class VaultWindow
         if (!Data.Entries.TryGetValue(c.Id, out var entry)) menu.Children.Add(Btn("Add connection", () => Add(c)));
         else if (check.IsOpen) card.Children.Add(Hint("Already saved on this device."));
         else if (Data.Grant == null) menu.Children.Add(Btn("Link with Flusso", Link));
+        else if (Data.Grant.Rejected || LinkStatus == LinkState.Expired)
+            card.Children.Add(Hint("Reconnect your Flusso account in Settings first."));
         else if (entry.Account != null && entry.Account != check.Account)
             card.Children.Add(Hint("This connection is already paired with another account."));
         else
@@ -162,7 +187,8 @@ internal sealed partial class VaultWindow
         {
             await Balances.VerifyKrakenAsync(entry.Fields, true, ct);
             ct.ThrowIfCancellationRequested();
-            status.Text = "Signing is on. Waiting for Flusso…";
+            status.Text = "Checking the Flusso link…";
+            var first = true;
             while (true)
             {
                 var grant = await CurrentGrant(ct);
@@ -170,6 +196,7 @@ internal sealed partial class VaultWindow
                 var key = Data.DeviceKey!;
                 var challenge = await Signing.PollAsync(grant, key, account, ct);
                 ct.ThrowIfCancellationRequested();
+                if (first) { status.Text = "Signing is on. Waiting for Flusso…"; first = false; }
                 if (challenge == null) { await Task.Delay(500, ct); continue; }
                 var approve = !challenge.RequiresDecision || await Decision(challenge, request, ct);
                 ct.ThrowIfCancellationRequested();
@@ -180,6 +207,7 @@ internal sealed partial class VaultWindow
             }
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
+        catch (Flusso.AccessDenied) { MarkDenied(); failed = true; }
         catch { failed = true; }
         finally
         {
