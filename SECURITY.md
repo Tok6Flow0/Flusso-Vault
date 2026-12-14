@@ -1,0 +1,38 @@
+# What leaves your Mac
+
+| Destination | Data and purpose |
+| --- | --- |
+| Local login Keychain | One generic password item per provider and credential type. A separate item holds the optional OAuth grant, local account bindings and P-256 confirmation key. Synchronization is disabled. |
+| Provider | Direct HTTPS requests to fixed endpoints. Depending on the provider this can include a public identifier, signed request, token, account ID or API credentials. Luno uses HTTP Basic over TLS. Alpaca receives an API key and secret in headers. Bitget and OKX receive a passphrase. The provider sees your network address. |
+| Flusso, only if you link | Client registration with a public device fingerprint and temporary loopback callback address, browser sign-in, authorization code exchange, token rotation and a request for the names and IDs of your trading accounts. Flusso records the permission and can meter the lookup. |
+| Your default browser | When you approve a check, the Connections page receives a signed confirmation in its URL fragment. It contains the challenge, Flusso account and connection IDs, exchange name, device public key and signature. A trading link also includes the time and SHA-256 digest of the public key ID. No exchange credential or balance is included. |
+
+See [local routing](Sources/VaultCore/Connection.swift), [exchange authentication](Sources/VaultCore/Exchange.swift), [additional exchanges](Sources/VaultCore/AdditionalBalances.swift), [JWT requests](Sources/VaultCore/TokenBalances.swift) and [cash reads](Sources/VaultCore/AccountBalances.swift) for each request and response check. Requests use HTTPS, reject redirects, and use ephemeral sessions without cookies, credential storage or a URL cache. No arbitrary signing endpoint, analytics SDK, background service or auto-updater is included.
+
+## Account permissions
+
+[Flusso.swift](Sources/VaultCore/Flusso.swift) and [Callback.swift](Sources/VaultCore/Callback.swift) implement [native OAuth](https://www.rfc-editor.org/rfc/rfc8252) with an external browser, random state, S256 PKCE and rotating refresh tokens. Only the short-lived sign-in callback listens on the Mac, on a random 127.0.0.1 port. It checks the host, path, issuer and state. The grant requests read and renewal permissions. The underlying read scope can access other Flusso account data even though this app only requests the trading account directory. A stolen grant is sensitive. Revoke it in Settings if you suspect exposure.
+
+[Check.swift](Sources/VaultCore/Check.swift) accepts a fixed app launch request for a venue and a trading account. Other apps can open or register a custom scheme. A link provides no authorization. Continue only for a check you just started. Vault verifies the requested account against the linked account directory and asks for approval before checking the venue. The website verifies the signature against the authorized connection's fingerprint and the original tab's short-lived challenge. This confirms a response from the linked app. It cannot attest to unmodified app code, trading eligibility or the identity behind an exchange key. No removal or other write is authorized by a receipt.
+
+## Live signing is a separate choice
+
+Only Kraken Spot supports live signing in this build. [VaultChannel.swift](Sources/VaultCore/VaultChannel.swift) shows every field. The browser must authorize a trading link separately. Flusso keeps the signed public binding to the account, device and API key fingerprint. Revocation of a device permission stops further authenticated polls. Revoke the signing connection separately to change routing.
+
+**Start signing** opens an outbound HTTPS poll while Vault is unlocked. Each poll and reply carries an account-bound P-256 signature, connection ID, nonce and timestamp. Vault rejects expired or repeated challenges and unknown fields. It can answer funds and individual order-status requests automatically. Every limit order or cancellation needs its own explicit approval. A request cannot supply an arbitrary URL or raw bytes to sign. The app has no withdrawal method.
+
+Vault signs the [Kraken request](https://docs.kraken.com/api/docs/guides/spot-rest-auth/) on the Mac. The signed reply contains the request ID, approval, public API key ID, nonce, [order deadline](https://docs.kraken.com/api-reference/trading/add-order) where applicable, and API signature. Treat a pending signature as sensitive. The authenticated HTTPS relay passes it to Flusso in memory to call Kraken. Kraken returns the live result directly to Flusso. Execution balances, orders and audit records can be processed and retained by Flusso. The public client shows what it sends. It cannot independently verify a server’s implementation or retention policy.
+
+Keep the Mac online for these checks. Losing a connection does not revoke a signature already sent or cancel an open order. Vault does not support unattended trading, offline signing, market orders or general delegated order access.
+
+## Local protection and limits
+
+[LocalStore.swift](Sources/VaultCore/LocalStore.swift) uses the macOS login Keychain with the default application access controls and no plaintext file fallback. [VaultModel.swift](Sources/Vault/VaultModel.swift) requires macOS owner authentication at unlock. This is an application lock, not a biometric requirement attached to each Keychain item. If a rebuilt app prompts for Keychain access, verify its origin before allowing access. Protect your Mac login, disk and backups. Keychain data can survive removal of the app.
+
+The default timer is five minutes. Settings supports ten minutes, twenty minutes or no timed lock. The app always locks on sleep, on screen lock, when switching users and when closing the window. The timer and refresh preference are stored in macOS preferences. Viewing a saved field requires another owner check and the value hides after 30 seconds or when Vault loses focus. Locked sessions discard displayed balances and pending requests. Swift and the operating system can retain memory copies. No guarantee of memory erasure, protection from malware, a compromised OS, a malicious build, browser extensions or clipboard capture is possible. Browser history may retain check metadata. The app never stores a copy of local balance history on disk.
+
+If your Mac is lost, revoke the exchange keys at each exchange and the Vault permission in Flusso Settings. A powered-off device cannot make new signatures. No exchange secret or decryptable backup is sent to Flusso for offline signing.
+
+## Report a concern
+
+Use [Flusso support](https://flusso.stream/support) privately. Include the app version, macOS version, expected behavior and a minimal synthetic example. Never post real credentials, account details, browser URLs, tokens or unredacted logs.
