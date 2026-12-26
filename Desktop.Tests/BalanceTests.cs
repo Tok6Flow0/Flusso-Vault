@@ -205,6 +205,30 @@ public sealed class BalanceTests
     }
 
     [Fact]
+    public async Task StandaloneKrakenBalanceTraceUsesOnlyTheProviderAndSyntheticFields()
+    {
+        var fields = Key("kraken");
+        using var request = Balances.Request("kraken", "spot", fields, Time);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("https://api.kraken.com/0/private/Balance", request.RequestUri!.AbsoluteUri);
+        Assert.Equal("fixture", Header(request, "API-Key"));
+        Assert.NotEmpty(Header(request, "API-Sign"));
+        Assert.Null(request.Headers.Authorization);
+        var body = await request.Content!.ReadAsStringAsync();
+        Assert.Equal("""{"nonce":1712345678901,"assetVersion":1}""", body);
+        Assert.DoesNotContain(fields["apiSecret"], request.Headers + body);
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = request,
+            Content = new StringContent("""{"error":[],"result":{"USD":"12.50"}}""", Encoding.UTF8, "application/json")
+        };
+        using var parsed = await Balances.ParseAsync(request, response, default);
+        var row = Assert.Single(Balances.Decode("kraken", "spot", parsed.RootElement));
+        Assert.Equal("USD", row.Asset);
+        Assert.Equal(12.50m, row.Amount);
+    }
+
+    [Fact]
     public void KrakenPermissionsAreExactAndAccountBound()
     {
         using var request = Balances.Request("kraken", "spot", Key("kraken"), Time, permissions: true);

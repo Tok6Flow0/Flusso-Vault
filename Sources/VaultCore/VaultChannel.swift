@@ -123,10 +123,13 @@ public enum VaultChannel {
     public static func reply(grant: Grant, device: Device, account: UUID, challenge: VaultChallenge,
                              credential: Credential, approve: Bool) async throws {
         let owner = try Owner(account: account, connection: grant.connectionID, device: device)
+        try Task.checkCancellation()
+        try Flusso.requireAccess(grant)
         try challenge.check(owner: owner, now: now, approving: approve)
         try await requests.consume(challenge.id)
         let nonce = await Exchange.nonce.next(UInt64(now))
         try Task.checkCancellation()
+        try Flusso.requireAccess(grant)
         try challenge.check(owner: owner, now: now, approving: approve)
         let body = try replyBody(challenge, credential: credential, approve: approve, nonce: nonce)
         _ = try await call(grant, device, owner, reply: body)
@@ -156,6 +159,8 @@ public enum VaultChannel {
     }
 
     private static func call(_ grant: Grant, _ device: Device, _ owner: Owner, reply: Data?) async throws -> Data? {
+        try Task.checkCancellation()
+        try Flusso.requireAccess(grant)
         let id = UUID().uuidString.lowercased()
         let request = try envelope(id: id, device: device, owner: owner, reply: reply)
         let (data, type) = try await Flusso.rpc(grant, body: request, timeout: 12)

@@ -72,7 +72,7 @@ internal sealed partial class VaultWindow
         ct.ThrowIfCancellationRequested();
         var grant = Data.Grant!;
         var now = DateTimeOffset.UtcNow;
-        if (grant.ConnectionExpiresAt <= now || grant.Rejected && !force) throw new UnauthorizedAccessException();
+        if (grant.ConnectionExpiresAt <= now || grant.Rejected) throw new UnauthorizedAccessException();
         if (!force && !linkIssue && grant.ExpiresAt > now.AddMinutes(1)) return grant;
         linkIssue = true;
         var renewed = await renew(grant, ct);

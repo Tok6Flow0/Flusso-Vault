@@ -180,7 +180,7 @@ internal static class Flusso
 
     internal static Task<Grant> RenewAsync(Grant grant, CancellationToken ct)
     {
-        if (grant.ConnectionExpiresAt <= DateTimeOffset.UtcNow || !Opaque(grant.RefreshToken))
+        if (grant.Rejected || grant.ConnectionId == Guid.Empty || grant.ConnectionExpiresAt <= DateTimeOffset.UtcNow || !Opaque(grant.RefreshToken))
             throw new UnauthorizedAccessException();
         return TokenAsync(grant.ClientId, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = grant.RefreshToken }, grant, ct);
     }
@@ -281,11 +281,17 @@ internal static class Flusso
 
     internal static string Text(JsonElement item, string name) => item.GetProperty(name).GetString() ?? throw new InvalidDataException();
 
-    internal static async Task<JsonElement> RpcAsync(Grant grant, string id, byte[] body, CancellationToken ct, bool channel = false)
+    internal static void RequireAccess(Grant grant)
     {
         var now = DateTimeOffset.UtcNow;
-        if (grant.ConnectionId == Guid.Empty || grant.ConnectionExpiresAt <= now || grant.ExpiresAt <= now || !Opaque(grant.AccessToken))
+        if (grant.Rejected || grant.ConnectionId == Guid.Empty || grant.ConnectionExpiresAt <= now
+            || grant.ExpiresAt <= now || !Opaque(grant.AccessToken))
             throw new UnauthorizedAccessException();
+    }
+
+    internal static async Task<JsonElement> RpcAsync(Grant grant, string id, byte[] body, CancellationToken ct, bool channel = false)
+    {
+        RequireAccess(grant);
         var response = await PostAsync("/mcp", body, grant.AccessToken, ct, channel);
         ct.ThrowIfCancellationRequested();
         return ParseRpc(response.Bytes, response.Stream, id, channel);

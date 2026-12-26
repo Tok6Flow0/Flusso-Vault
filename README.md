@@ -8,6 +8,16 @@ Store your credentials on your device, check balances and approve individual Kra
 
 [Download the preview](https://github.com/Tok6Flow0/Flusso-Vault/releases) · [Security and data flow](SECURITY.md) · [Windows and Linux source](Desktop) · [Mac source](Sources)
 
+## Public record and review
+
+The repository opened on 14 December 2026 (UTC). Three unsigned commits landed in 81 minutes. The first [Mac client](https://github.com/Tok6Flow0/Flusso-Vault/commit/725249e95157c032472efee2951ef44005e46a36) was followed by [Windows and Linux support](https://github.com/Tok6Flow0/Flusso-Vault/commit/0f534701a9c2c01ab584bfe7b46bf7ed4a221e58) and [linked account indicators](https://github.com/Tok6Flow0/Flusso-Vault/commit/84d0fedd9968109e1b48302f808c360efde24ff9). We cannot verify earlier development history or independent review from that record.
+
+**Flusso's check on 26 December 2026.** All three [v0.3.0 preview archives](https://github.com/Tok6Flow0/Flusso-Vault/releases/tag/v0.3.0) matched the published checksums. A copy of the Mac archive with one extra byte failed verification. The checksums detect changed bytes. The publisher and source-to-file match for these downloads remain unverified. No independent audit or bit-for-bit reproduction has been established.
+
+**0.3.1 source candidate.** The client now checks a denied grant before preparing a signing reply. Windows and Linux also reject renewal of a denied grant. The [desktop workflow](.github/workflows/desktop.yml) builds test candidates with dependency inventories and separate provenance. These changes do not apply to the v0.3.0 downloads.
+
+[Check the evidence by version](https://flusso.stream/security) · [Try the synthetic balance check](SECURITY.md#try-it-without-a-key) · [Report a concern privately](SECURITY.md#report-a-concern)
+
 ## Get started
 
 Download the archive for your computer and `SHA256SUMS` from the [same release](https://github.com/Tok6Flow0/Flusso-Vault/releases). Compare the entire SHA-256 value before opening the app. Windows and Linux previews are unsigned. The Mac build has an ad-hoc signature and no Apple notarization. Keep system protections enabled. If your computer blocks the app, build from reviewed source below.
@@ -67,16 +77,17 @@ While signing is on, Flusso can request balances and order status from Kraken fo
 
 ### Windows and Linux
 
-Use the .NET 10 SDK in the repository root. The [desktop app](Desktop) uses Avalonia and the same provider directory as the Mac app. The [tests](Desktop.Tests) use synthetic data and temporary folders. Change `win-x64` to `linux-x64` to build for Linux.
+Use the exact .NET SDK in [global.json](global.json) from the repository root. The [desktop app](Desktop) uses Avalonia and the same provider directory as the Mac app. The [tests](Desktop.Tests) use synthetic data and temporary folders. Change `win-x64` to `linux-x64` to build for Linux.
 
 ```sh
-dotnet test Desktop.Tests -c Release
-dotnet publish Desktop/Vault.csproj -c Release -r win-x64 --self-contained true -o dist/Vault
+dotnet restore Desktop.Tests/Vault.Tests.csproj --locked-mode
+dotnet test Desktop.Tests -c Release --no-restore
+dotnet publish Desktop/Vault.csproj -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true -o dist/Vault
 ```
 
 ### Mac
 
-Use Xcode with Swift 6 on macOS. There are no external package dependencies.
+The preview workflow uses Xcode 26.5 on macOS. There are no external package dependencies.
 
 ```sh
 git clone https://github.com/Tok6Flow0/Flusso-Vault.git
@@ -89,4 +100,22 @@ The script creates `dist/Vault.app` for the current Mac. Use `--package` instead
 
 The [app](Sources/Vault) contains the interface and lock state. [VaultCore](Sources/VaultCore) contains storage, exchange requests, sign-in and check confirmations. [Tests](Tests/VaultCoreTests) cover those boundaries.
 
-Code is MIT licensed. Third-party names and marks belong to their respective owners and identify providers. This preview has not received an independent security audit.
+## Verify a candidate before opening it
+
+Use this procedure only for a build with a published provenance record. For v0.3.0 use the checksum instructions above. Download the complete candidate set from the [Desktop workflow](https://github.com/Tok6Flow0/Flusso-Vault/actions/workflows/desktop.yml) for the reviewed commit. Compare the full commit ID with the changes and review in GitHub. In a new directory containing just the three archives, three SPDX inventories and checksum file, use GitHub CLI and a shell with `sha256sum`.
+
+```sh
+set -eu
+commit=REPLACE_WITH_REVIEWED_40_CHARACTER_COMMIT_ID
+repo=Tok6Flow0/Flusso-Vault
+for file in SHA256SUMS Vault-Windows-x64.zip Vault-Linux-x64.tar.gz Vault-macOS-universal.zip Vault-win-x64.spdx.json Vault-linux-x64.spdx.json Vault-macOS-universal.spdx.json
+do
+  gh attestation verify "$file" --repo "$repo" --source-ref refs/heads/main \
+    --source-digest "$commit" --signer-workflow "$repo/.github/workflows/desktop.yml"
+done
+sha256sum --strict --check SHA256SUMS
+```
+
+Every file must verify against that repository, workflow, commit and digest. The signed build record identifies the workflow. Also check native publisher identities before trusting an installer. Release candidates remain previews until the checks in [release review](SECURITY.md#release-review) pass. If anything differs, stop and report it privately.
+
+Vault code is MIT licensed. [Desktop notices](Desktop/NOTICE.txt) and the [locked dependency list](Desktop/packages.publish.lock.json) cover the Windows and Linux builds. Third-party names and marks belong to their respective owners and identify providers. This preview has not received an independent security audit.

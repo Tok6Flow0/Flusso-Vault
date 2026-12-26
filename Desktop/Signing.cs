@@ -167,8 +167,8 @@ internal static class Signing
 
     internal static DeviceOwner Owner(Grant grant, byte[] key, Guid account)
     {
-        if (account == Guid.Empty || grant.ConnectionId == Guid.Empty || grant.ExpiresAt <= DateTimeOffset.UtcNow
-            || grant.ConnectionExpiresAt <= DateTimeOffset.UtcNow) throw new UnauthorizedAccessException();
+        RequireAccess(grant);
+        if (account == Guid.Empty) throw new UnauthorizedAccessException();
         return new(account, grant.ConnectionId, Encode(PublicPoint(key)));
     }
 

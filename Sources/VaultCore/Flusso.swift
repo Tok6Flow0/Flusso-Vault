@@ -113,10 +113,14 @@ public enum Flusso {
         return try parseAccounts(data, type: type, id: id)
     }
 
-    static func rpc(_ grant: Grant, body: Data, timeout: TimeInterval = 15) async throws -> (Data, String) {
+    static func requireAccess(_ grant: Grant) throws {
         guard grant.rejected != true, !expired(grant.connectionExpiresAt), !expired(grant.expiresAt), validOpaque(grant.access) else {
             throw FlussoError.denied
         }
+    }
+
+    static func rpc(_ grant: Grant, body: Data, timeout: TimeInterval = 15) async throws -> (Data, String) {
+        try requireAccess(grant)
         return try await post(.directory, body: body, access: grant.access, timeout: timeout)
     }
 

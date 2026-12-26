@@ -1,0 +1,19 @@
+Vault by Flusso
+
+Vault and the following components use the MIT terms in LICENSE.
+
+Avalonia UI and desktop components
+Copyright 2013-2026 The AvaloniaUI Project
+
+Bouncy Castle
+Copyright 2000-2026 Legion of the Bouncy Castle Inc.
+
+MicroCom.Runtime
+Copyright 2021 Nikita Tsukanov
+
+Tmds.DBus.Protocol
+Tom Deseyn
+
+See the accompanying package licenses and third-party notices for .NET,
+SkiaSharp, HarfBuzzSharp and the Windows ANGLE runtime. Provider names and
+marks identify their owners and are outside the software license.

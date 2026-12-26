@@ -127,6 +127,25 @@ public sealed class FlussoTests
     }
 
     [Fact]
+    public async Task DeniedGrantsAndLockedSessionsStopBeforeTheOrderDecision()
+    {
+        var denied = grant with { Rejected = true };
+        var locked = new CancellationToken(canceled: true);
+        var challenge = Challenge("AddOrder", Order);
+        var fields = new Dictionary<string, string>();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Flusso.RenewAsync(denied, locked));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Flusso.RpcAsync(denied, "id", [], locked));
+        foreach (var invalid in new[] { denied, grant with { ExpiresAt = DateTimeOffset.UtcNow },
+            grant with { ConnectionExpiresAt = DateTimeOffset.UtcNow }, grant with { AccessToken = "" } })
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                Signing.ReplyAsync(invalid, device, account, challenge, fields, true, locked));
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            Signing.ReplyAsync(grant, device, account, challenge, fields, true, locked));
+        // Neither rejected path consumed the synthetic challenge.
+        challenge.Consume(Owner, false, Now);
+    }
+
+    [Fact]
     public void OnlyTheMatchedAccountDirectoryIsAccepted()
     {
         byte[] Body(params string[] names) => JsonSerializer.SerializeToUtf8Bytes(new

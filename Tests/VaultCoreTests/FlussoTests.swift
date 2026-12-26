@@ -172,10 +172,12 @@ final class FlussoTests: XCTestCase {
     func testDeniedGrantCannotRestoreItsOldLabelOrRenewOnUnlock() throws {
         var grant = try profiledGrant(["email": "fixture@example.invalid"])
         XCTAssertNotNil(grant.profile)
+        XCTAssertNoThrow(try Flusso.requireAccess(grant))
         grant.markRejected()
         let stored = try JSONDecoder().decode(Grant.self, from: JSONEncoder().encode(grant))
         XCTAssertNil(stored.profile)
         XCTAssertEqual(stored.rejected, true)
+        XCTAssertThrowsError(try Flusso.requireAccess(stored))
         XCTAssertFalse(stored.needsRenewal(at: stored.expiresAt))
     }
 

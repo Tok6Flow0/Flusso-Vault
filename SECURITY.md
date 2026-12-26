@@ -42,6 +42,26 @@ Viewing a saved field requires another owner check and the value hides after 30 
 
 If your device is lost, revoke the exchange keys at each exchange and the Vault permission in Flusso Settings. A powered-off device cannot make new signatures. No exchange secret or decryptable backup is sent to Flusso for offline signing.
 
+## Try it without a key
+
+Use the [build instructions](README.md#build-from-source) and run the tests without adding a connection. Flusso tested the following synthetic examples on 26 December 2026 for the 0.3.1 source candidate. The tests cover the client boundary. They do not contact Kraken or establish the behavior of a running server.
+
+| Test input | Expected and observed in the test |
+| --- | --- |
+| [Standalone Kraken Spot](Desktop.Tests/BalanceTests.cs), fixture key, mock HTTPS response | The request is a POST to `https://api.kraken.com/0/private/Balance` with `API-Key`, `API-Sign` and body `{"nonce":1712345678901,"assetVersion":1}`. No secret or Flusso access token appears in the request. The mock result `{"error":[],"result":{"USD":"12.50"}}` produces a local USD balance of 12.50. |
+| [Linked approval](Desktop.Tests/FlussoTests.cs) with an expired or rejected grant, or a cancelled session | The request stops before consuming the order decision. A decline carries no exchange signature. |
+| [Mac approval](Tests/VaultCoreTests/ChannelTests.swift) with a different account, connection or device, an expired challenge or a replay | The client refuses the mismatch, expiry or reuse. [Grant tests](Tests/VaultCoreTests/FlussoTests.swift) check denial after saving and reopening. |
+
+These examples apply to Kraken Spot. Other providers require different fields. Use a dedicated read-only key for balances and disable withdrawals. **Locking Vault does not cancel open orders.** Stop signing, revoke the trading link in Connections, revoke the device grant in Settings and remove the local entry as needed. If you kept a cloud key when switching, remove that connection separately. Revoke the key at its provider to end the key's authority. Flusso can retain execution and accounting records under its [privacy policy](https://flusso.stream/privacy).
+
+## Release review
+
+Link the issue, pull request, signed commit and release notes. A second reviewer must approve signing or network changes before a binary release. Keep signing identities outside pull requests. Protect version tags against edits and deletion, and publish the complete release once. GitHub immutability applies to new releases only.
+
+For each operating system record the signed tag, full source commit, review, supported architectures, checksum, SPDX inventory, build attestation and test results. On a clean system verify Developer ID and notarization for Mac, Authenticode for Windows and an independently verifiable publisher signature for Linux. Confirm a changed archive fails. Compare rebuilt bytes separately and describe any signing or packaging differences. Never claim reproducibility based on matching unsigned files alone.
+
+Withhold a failed build. For an exposed credential or a compromised release, withdraw the download link, preserve evidence privately, revoke affected credentials and publish a dated advisory with affected versions, user actions and the verified replacement. Keep account details and incident logs private.
+
 ## Report a concern
 
-Use [Flusso support](https://flusso.stream/support) privately. Include the app version, operating system version, expected behavior and a minimal synthetic example. Never post real credentials, account details, browser URLs, tokens or unredacted logs.
+Contact [Flusso Security through support](https://flusso.stream/support) or [report privately on GitHub](https://github.com/Tok6Flow0/Flusso-Vault/security/advisories/new). Flusso Security aims to acknowledge reports within two business days. Include the app version, operating system version, expected behavior and a minimal synthetic example. Never post real credentials, account details, browser URLs, tokens or unredacted logs.
