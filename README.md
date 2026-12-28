@@ -18,13 +18,15 @@ The repository opened on 14 December 2026 (UTC). Three unsigned commits landed i
 
 [Check the evidence by version](https://flusso.stream/security) · [Try the synthetic balance check](SECURITY.md#try-it-without-a-key) · [Report a concern privately](SECURITY.md#report-a-concern)
 
+**Packaging check on 28 December 2026.** The Windows file in [candidate run 51986669910](https://github.com/Tok6Flow0/Flusso-Vault/actions/runs/51986669910) matched its checksum but contained a TAR archive with a ZIP filename. Discard that Windows candidate. We verified that the [v0.3.0 preview](https://github.com/Tok6Flow0/Flusso-Vault/releases/tag/v0.3.0) contains a valid Windows ZIP. The workflow now opens each new Windows ZIP, checks the executable and reads every member before upload.
+
 ## Get started
 
 Download the archive for your computer and `SHA256SUMS` from the [same release](https://github.com/Tok6Flow0/Flusso-Vault/releases). Compare the entire SHA-256 value before opening the app. Windows and Linux previews are unsigned. The Mac build has an ad-hoc signature and no Apple notarization. Keep system protections enabled. If your computer blocks the app, build from reviewed source below.
 
 | Platform | Check the download | Open Vault |
 | --- | --- | --- |
-| Windows x64 | `Get-FileHash .\Vault-Windows-x64.zip -Algorithm SHA256` in PowerShell | Extract the entire ZIP into a private folder. Run `Vault.exe` there. |
+| Windows x64 | `Get-FileHash .\Vault-Windows-x64.zip -Algorithm SHA256` in PowerShell | Extract the entire ZIP into a private folder. Open the `Vault` folder inside it and run `Vault.exe`. |
 | Linux x64 | `sha256sum Vault-Linux-x64.tar.gz` | On a glibc desktop with X11 or XWayland, run `tar -xzf Vault-Linux-x64.tar.gz` then `./Vault/Vault`. |
 | macOS 14 or later, Intel or Apple silicon | `shasum -a 256 Vault-macOS-universal.zip` | Extract the ZIP and open Vault.app. |
 
@@ -75,6 +77,15 @@ While signing is on, Flusso can request balances and order status from Kraken fo
 
 ## Build from source
 
+Start with a clean checkout. Replace the placeholder with the full commit ID from the workflow run you reviewed. Check that the last command prints that same ID before following the build instructions in that revision.
+
+```sh
+git clone https://github.com/Tok6Flow0/Flusso-Vault.git &&
+  cd Flusso-Vault &&
+  git switch --detach REPLACE_WITH_REVIEWED_40_CHARACTER_COMMIT_ID &&
+  git rev-parse HEAD
+```
+
 ### Windows and Linux
 
 Use the exact .NET SDK in [global.json](global.json) from the repository root. The [desktop app](Desktop) uses Avalonia and the same provider directory as the Mac app. The [tests](Desktop.Tests) use synthetic data and temporary folders. Change `win-x64` to `linux-x64` to build for Linux.
@@ -87,16 +98,14 @@ dotnet publish Desktop/Vault.csproj -c Release -r win-x64 --self-contained true 
 
 ### Mac
 
-The preview workflow uses Xcode 26.5 on macOS. There are no external package dependencies.
+The preview workflow uses Xcode 26.5 on macOS. There are no external package dependencies. The `--verify` command builds and opens `dist/Vault.app` on this Mac.
 
 ```sh
-git clone https://github.com/Tok6Flow0/Flusso-Vault.git
-cd Flusso-Vault
 swift test
 ./script/build_and_run.sh --verify
 ```
 
-The script creates `dist/Vault.app` for the current Mac. Use `--package` instead to create a universal ZIP for Apple silicon and Intel and print its SHA-256. Tests use synthetic values and a temporary, randomly named Keychain item. They never use an exchange account.
+To package without opening Vault, use `./script/build_and_run.sh --package`. It builds a universal ZIP for Apple silicon and Intel and prints its SHA-256. Tests use synthetic values and a temporary, randomly named Keychain item. They never use an exchange account.
 
 The [app](Sources/Vault) contains the interface and lock state. [VaultCore](Sources/VaultCore) contains storage, exchange requests, sign-in and check confirmations. [Tests](Tests/VaultCoreTests) cover those boundaries.
 
@@ -111,7 +120,7 @@ repo=Tok6Flow0/Flusso-Vault
 for file in SHA256SUMS Vault-Windows-x64.zip Vault-Linux-x64.tar.gz Vault-macOS-universal.zip Vault-win-x64.spdx.json Vault-linux-x64.spdx.json Vault-macOS-universal.spdx.json
 do
   gh attestation verify "$file" --repo "$repo" --source-ref refs/heads/main \
-    --source-digest "$commit" --signer-workflow "$repo/.github/workflows/desktop.yml"
+    --source-digest "$commit" --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/desktop.yml"
 done
 sha256sum --strict --check SHA256SUMS
 ```

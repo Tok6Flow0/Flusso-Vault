@@ -102,16 +102,29 @@ jobs:
           exit 1
           BASH
 
-      - name: Package the tested candidate
-        if: github.event_name == 'push'
-        shell: bash
+      - name: Package the tested candidate and check the Windows ZIP
+        shell: python
         run: |
-          mkdir evidence
-          case "$RUNNER_OS" in
-            Windows) tar -a -cf evidence/Vault-Windows-x64.zip -C "$RUNNER_TEMP/published" . ;;
-            Linux) tar -czf evidence/Vault-Linux-x64.tar.gz -C "$RUNNER_TEMP/published" . ;;
-            macOS) cp dist/Vault-macOS-universal.zip evidence/ ;;
-          esac
+          import os, pathlib, shutil, tarfile, zipfile
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "published"
+          system = os.environ["RUNNER_OS"]
+          evidence = pathlib.Path("evidence")
+          evidence.mkdir()
+          if system == "Windows":
+              # Git Bash can resolve tar to GNU tar, which writes a TAR even for a .zip name.
+              archive = evidence / "Vault-Windows-x64.zip"
+              with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
+                  for file in output.rglob("*"):
+                      if file.is_file():
+                          package.write(file, pathlib.Path("Vault") / file.relative_to(output))
+              with zipfile.ZipFile(archive) as package:
+                  if not package.getinfo("Vault/Vault.exe").file_size or package.testzip() is not None:
+                      raise ValueError("Invalid Windows candidate ZIP")
+          elif system == "Linux":
+              with tarfile.open(evidence / "Vault-Linux-x64.tar.gz", "w:gz") as package:
+                  package.add(output, arcname="Vault")
+          else:
+              shutil.copy("dist/Vault-macOS-universal.zip", evidence)
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: github.event_name == 'push'
         with:
